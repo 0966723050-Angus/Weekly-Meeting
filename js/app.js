@@ -851,10 +851,13 @@
       busy('存到雲端硬碟…');
       const parents = await Drive.getParents(state.access[CFG.PROJECT_SOURCE.file].id);
       await Drive.saveByName(CFG.SUMMARY_NAME + '.xlsx', xlsx, 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', parents);
-      await Drive.saveByName(CFG.SUMMARY_NAME + '.pdf', pdf, 'application/pdf', parents);
+      const pdfMeta = await Drive.saveByName(CFG.SUMMARY_NAME + '.pdf', pdf, 'application/pdf', parents);
+      busy('匯出 PDF…');
+      const where = await autoExport(pdf, pdfMeta);
       busy('');
       if (curFile()) { renderTabs(); renderSheet(false); updateHeader(); }
-      const dl = await confirmDialog('彙整完成', `已彙整 ${rows.length} 列,並存到雲端硬碟「${CFG.SUMMARY_NAME}.xlsx」與「${CFG.SUMMARY_NAME}.pdf」。`, [
+      const dl = await confirmDialog('彙整完成', `已彙整 ${rows.length} 列,並存到雲端硬碟「${CFG.SUMMARY_NAME}.xlsx」與「${CFG.SUMMARY_NAME}.pdf」。` +
+        (where ? '\n' + where : ''), where ? [{ label: '關閉', value: false, cls: 'btn-primary' }] : [
         { label: '關閉', value: false },
         { label: '匯出 PDF', value: true, cls: 'btn-primary' },
       ]);
@@ -953,6 +956,25 @@
   // 製作週報則由電腦上的 Claude 排程任務取走請求、執行 weekly-report skill 後回報。
   const agentState = { report: null, watchExport: null };
   const pcExportPath = () => CFG.EXPORT_DIR_HINT + '\\' + CFG.EXPORT_NAME + '.pdf';
+
+  // 彙整後自動匯出:已授權的本機資料夾直接寫入;否則交給電腦代理程式。回傳說明文字(無法自動匯出回傳 '')
+  async function autoExport(pdf, pdfMeta) {
+    try {
+      if (canWriteFolder()) {
+        const dir = await idbGet('exportDir');
+        if (dir && (await dir.queryPermission({ mode: 'readwrite' })) === 'granted') return '📄 ' + await savePdfLocal(pdf, dir);
+      }
+      if (CFG.SUBMIT_URL && pdfMeta && pdfMeta.id) {
+        const st = await callSubmit('exportRequest', { fileId: pdfMeta.id, name: pdfMeta.name });
+        agentState.watchExport = st.exportPending && st.exportPending.id;
+        watchExport(Date.now());
+        return `📄 已通知電腦存到「${pcExportPath()}」(約 1 分鐘,完成時會再提示)`;
+      }
+    } catch (err) {
+      return '⚠️ 自動匯出失敗:' + (err.message || err) + '(可再按「匯出」)';
+    }
+    return '';
+  }
 
   async function exportViaPc() {
     try {
