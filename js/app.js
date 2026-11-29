@@ -1034,9 +1034,30 @@
     if (!canSummarize()) return toast('需要可存取全部部門檔案的帳號才能製作週報');
     const rep = agentState.report;
     if (rep && REPORT_LABEL[rep.status]) {
-      return confirmDialog('週報' + (rep.status === 'queued' ? '排隊中' : '製作中'),
-        `${rep.time} 送出${rep.status === 'running' ? `,${rep.updated} 開始製作` : ',等待電腦取件(每 10 分鐘檢查一次)'}。完成後這裡會通知。`,
-        [{ label: '關閉', value: true, cls: 'btn-primary' }]);
+      // 排隊超過 25 分鐘(或製作超過 60 分鐘)視為卡住,提示原因並可取消
+      const since = rep.status === 'queued' ? rep.time : rep.updated;
+      const mins = Math.round((Date.now() - new Date(String(since).replace(' ', 'T') + ':00+08:00')) / 60000);
+      const stuck = mins > (rep.status === 'queued' ? 25 : 60);
+      let msg = `${rep.time} 送出${rep.status === 'running' ? `,${rep.updated} 開始製作` : ',等待電腦取件(Claude 排程每 10 分鐘檢查一次)'}。完成後這裡會通知。`;
+      if (stuck) {
+        msg += `\n\n⚠️ 已等候 ${mins} 分鐘,電腦可能沒有取件。請確認:電腦開機、Claude 桌面版開著,且排程「ATK 製作週報(App 請求)」為啟用狀態(每天 07:00–23:59)。` +
+          '\n可以取消這個請求,改在桌面版直接下「製作週報」。';
+      }
+      const act = await confirmDialog('週報' + (rep.status === 'queued' ? '排隊中' : '製作中'), msg,
+        [{ label: '取消請求', value: 'cancel' }, { label: '關閉', value: false, cls: 'btn-primary' }]);
+      if (act !== 'cancel') return;
+      try {
+        busy('取消請求…');
+        const res = await callSubmit('reportCancel');
+        agentState.report = null;
+        showReportState(res.report);
+        toast('已取消製作週報請求', 4000);
+      } catch (err) {
+        toast('取消失敗:' + (err.message || err), 6000);
+      } finally {
+        busy('');
+      }
+      return;
     }
     let st = null;
     try { busy('查詢電腦狀態…'); st = await callSubmit('agentStatus'); } catch { /* 略 */ } finally { busy(''); }
