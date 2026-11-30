@@ -1030,17 +1030,33 @@
     try { showReportState((await callSubmit('agentStatus')).report); } catch { /* 取不到時維持原狀 */ }
   }
 
+  // Claude 排程的檢查時段(台北時間):週日 20:00 ~ 週一 09:00,每 30 分鐘
+  const REPORT_WINDOW_TEXT = '週日 20:00 ~ 週一 09:00 每 30 分鐘檢查一次';
+  const tpe = (d) => { const t = new Date(d.getTime() + 8 * 3600000); return { day: t.getUTCDay(), hour: t.getUTCHours() }; };
+  const inReportWindow = (d) => { const { day, hour } = tpe(d); return (day === 0 && hour >= 20) || (day === 1 && hour < 9); };
+  // 排隊起算點:請求時間若在時段外,從之後最近的週日 20:00 起算
+  function reportWaitStart(time) {
+    let t = new Date(String(time).replace(' ', 'T') + ':00+08:00');
+    if (inReportWindow(t)) return t;
+    const { day, hour } = tpe(t);
+    const days = (7 - day) % 7;
+    const start = new Date(t.getTime() + (days * 24 + 20 - hour) * 3600000);
+    start.setUTCMinutes(0, 0, 0);
+    return start > t ? start : new Date(start.getTime() + 7 * 86400000);
+  }
+
   async function requestReport() {
     if (!canSummarize()) return toast('需要可存取全部部門檔案的帳號才能製作週報');
     const rep = agentState.report;
     if (rep && REPORT_LABEL[rep.status]) {
-      // 排隊超過 25 分鐘(或製作超過 60 分鐘)視為卡住,提示原因並可取消
-      const since = rep.status === 'queued' ? rep.time : rep.updated;
-      const mins = Math.round((Date.now() - new Date(String(since).replace(' ', 'T') + ':00+08:00')) / 60000);
-      const stuck = mins > (rep.status === 'queued' ? 25 : 60);
-      let msg = `${rep.time} 送出${rep.status === 'running' ? `,${rep.updated} 開始製作` : ',等待電腦取件(Claude 排程每 10 分鐘檢查一次)'}。完成後這裡會通知。`;
+      // 檢查時段內排隊超過 45 分鐘(或製作超過 60 分鐘)視為卡住,提示原因並可取消
+      const since = rep.status === 'queued' ? reportWaitStart(rep.time) : new Date(String(rep.updated).replace(' ', 'T') + ':00+08:00');
+      const mins = Math.round((Date.now() - since) / 60000);
+      const stuck = rep.status === 'queued' ? inReportWindow(new Date()) && mins > 45 : mins > 60;
+      let msg = `${rep.time} 送出${rep.status === 'running' ? `,${rep.updated} 開始製作` : `,等待電腦取件(Claude 排程${REPORT_WINDOW_TEXT})`}。完成後這裡會通知。`;
+      if (rep.status === 'queued' && !inReportWindow(new Date())) msg += '\n\n目前不在檢查時段,會在下一個週日 20:00 起開始製作。';
       if (stuck) {
-        msg += `\n\n⚠️ 已等候 ${mins} 分鐘,電腦可能沒有取件。請確認:電腦開機、Claude 桌面版開著,且排程「ATK 製作週報(App 請求)」為啟用狀態(每天 07:00–23:59)。` +
+        msg += `\n\n⚠️ 已等候 ${mins} 分鐘,電腦可能沒有取件。請確認:電腦開機、Claude 桌面版開著,且排程「ATK 製作週報(App 請求)」週日晚/週一晨兩個都是啟用狀態。` +
           '\n可以取消這個請求,改在桌面版直接下「製作週報」。';
       }
       const act = await confirmDialog('週報' + (rep.status === 'queued' ? '排隊中' : '製作中'), msg,
@@ -1061,7 +1077,8 @@
     }
     let st = null;
     try { busy('查詢電腦狀態…'); st = await callSubmit('agentStatus'); } catch { /* 略 */ } finally { busy(''); }
-    const lines = [`電腦會用「${pcExportPath()}」製作週報(Claude 排程每 10 分鐘檢查一次請求)。`];
+    const lines = [`電腦會用「${pcExportPath()}」製作週報(Claude 排程${REPORT_WINDOW_TEXT})。`];
+    if (!inReportWindow(new Date())) lines.push('⚠️ 目前不在檢查時段,送出後會等到週日 20:00 起才製作;急用請在桌面版直接下「製作週報」。');
     if (st && st.exportPending) lines.push('有一份剛匯出的 PDF 尚未存到電腦,會先存檔再製作。');
     else if (st && st.exportDone && st.exportDone.time) lines.push(`電腦最近一次存檔:${st.exportDone.time}。`);
     lines.push('若 PDF 不是最新的,請先按「彙整」再「匯出」。');
