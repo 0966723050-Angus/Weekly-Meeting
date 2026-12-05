@@ -25,6 +25,8 @@ window.APP_CONFIG = {
     // 催繳/提醒/提交的負責人名單(A 部門、B 負責人E-MAIL,多人以逗號分隔);由 Apps Script 讀取,存檔後立即生效
     { name: '週報名單', file: '生管部', headerRow: 1 },
   ],
+  // 管理者帳號(email 小寫的 SHA-256,不放明文):側邊選單的重新載入/匯出資料夾/雲端開啟只有管理者看得到
+  ADMIN_EMAIL_SHA256: ['e825d940b8eb5d18c87d50a0b8eb361ddf858c45209a965f57854192aa8970e3'],
   FILE_PREFIX: 'weekly_meeting_template_',
   ROSTER_SHEET: '週報名單',
 

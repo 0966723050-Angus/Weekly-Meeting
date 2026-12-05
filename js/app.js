@@ -193,6 +193,7 @@
         }
       } else await Drive.ensureToken();
       state.user = await Drive.whoAmI().catch(() => null);
+      await applyAdmin();
       busy('尋找週報檔案…');
       const access = await Drive.listWeeklyFiles();
       if (state.source !== 'drive') state.files = {};
@@ -1297,11 +1298,25 @@
     ]);
   }
 
+  // 管理者判斷:比對登入 email 的 SHA-256
+  async function applyAdmin() {
+    let admin = false;
+    const email = state.user && state.user.emailAddress;
+    if (email && window.crypto && crypto.subtle) {
+      const buf = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(email.trim().toLowerCase()));
+      const hex = [...new Uint8Array(buf)].map((b) => b.toString(16).padStart(2, '0')).join('');
+      admin = (CFG.ADMIN_EMAIL_SHA256 || []).includes(hex);
+    }
+    state.isAdmin = admin;
+    document.querySelectorAll('.admin-only').forEach((el) => { el.hidden = !admin; });
+  }
+
   $('drawer').addEventListener('click', async (e) => {
     const b = e.target.closest('[data-act]');
     if (!b) return;
     toggleDrawer(false);
     const act = b.dataset.act;
+    if (b.classList.contains('admin-only') && !state.isAdmin) return;
     const f = state.current && state.files[fileKeyOf(state.current)];
     if (act === 'download') {
       if (!f) return toast('尚未載入檔案');
