@@ -1104,7 +1104,11 @@
   $('reportBtn').onclick = requestReport;
 
   async function changeExportDir() {
-    if (!canWriteFolder()) return toast('此瀏覽器不支援指定資料夾,匯出時會直接下載');
+    if (!canWriteFolder()) {
+      return toast(CFG.SUBMIT_URL
+        ? `此裝置無法指定資料夾;匯出時會交給電腦代理,存到 ${CFG.EXPORT_DIR_HINT}\\${CFG.EXPORT_NAME}.pdf`
+        : '此瀏覽器不支援指定資料夾,匯出時會直接下載', 6000);
+    }
     try {
       const dir = await getExportDir(true);
       toast(`匯出資料夾已設為「${dir.name}」`, 4000);
